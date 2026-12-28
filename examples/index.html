@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en"><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>layered-dressup-runtime — placeholder demo</title>
+<style>
+body{margin:0;background:#f4eee8;color:#392f35;font:15px/1.6 system-ui,sans-serif}
+main{display:grid;grid-template-columns:minmax(300px,480px) 1fr;gap:18px;max-width:960px;margin:auto;padding:18px}
+canvas{width:100%;display:block;border-radius:16px;background:radial-gradient(circle at 50% 30%,#fff,#eadfd2)}
+section{background:#fff;border-radius:16px;padding:16px}
+button{font:inherit;background:#fcf9f6;border:1px solid #e5d9d1;padding:7px 12px;border-radius:9px;cursor:pointer;margin:3px}
+button.on{background:#853e56;color:#fff}
+@media(max-width:720px){main{grid-template-columns:1fr}}
+</style>
+<main>
+<div><canvas id="stage" width="720" height="1080"></canvas></div>
+<section>
+<h1>Placeholder demo</h1>
+<p>Geometric placeholder layers only — no character artwork ships with this
+project. Swap outfits mid-wave: the action clock is independent of the
+wardrobe, so the wave never resets.</p>
+<h2>Action</h2><div id="acts"></div>
+<h2>Top</h2><div data-slot="top"></div>
+<h2>Bottom</h2><div data-slot="bottom"></div>
+<h2>Dress (excludes top+bottom)</h2><div data-slot="dress"></div>
+<h2>Outer</h2><div data-slot="outer"></div>
+<p><small id="status"></small></p>
+</section></main>
+<script type="module">
+import { createWardrobe, idleWavePose, gaitPose, armVertex } from '../src/runtime.js';
+
+// Shared canvas space 1024x1536. In a real project every garment layer is
+// a transparent PNG authored on this same canvas over the base body.
+const W = 1024, H = 1536;
+const stage = document.getElementById('stage'), ctx = stage.getContext('2d');
+const BONE = { shoulder: [618, 330], elbow: [642, 545] };
+const ITEMS = {
+  tee:      { slot: 'top',    name: 'Tee',        color: '#ffffff' },
+  shirt:    { slot: 'top',    name: 'Long sleeve', color: '#bcd3e8' },
+  skirt:    { slot: 'bottom', name: 'Skirt',      color: '#7a4a5e' },
+  shorts:   { slot: 'bottom', name: 'Shorts',     color: '#4a6a8a' },
+  gown:     { slot: 'dress',  name: 'Gown',       color: '#8a2432' },
+  cardigan: { slot: 'outer',  name: 'Cardigan',   color: '#f0e2c8' },
+};
+const ORDER = ['base', 'skirt', 'shorts', 'gown', 'tee', 'shirt', 'cardigan'];
+const wardrobe = createWardrobe({
+  items: ITEMS, order: ORDER,
+  exclusive: [['dress', 'top', 'bottom']],
+  initial: { top: 'tee', bottom: 'skirt' },
+});
+let action = 'idle', actionStart = performance.now();
+
+function shape(id, pose, gait) {
+  ctx.fillStyle = id === 'base' ? '#e8c8b0' : ITEMS[id].color;
+  ctx.strokeStyle = 'rgba(60,40,40,.35)'; ctx.lineWidth = 4;
+  const poly = pts => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fill(); ctx.stroke(); };
+  const arm = (x0, x1, y0, y1) => { // right arm through mesh-skinning vertices
+    const pts = [];
+    for (let i = 0; i <= 8; i++) pts.push(armVertex(x0 + (x1 - x0) * i / 8, y0, BONE, pose));
+    for (let i = 8; i >= 0; i--) pts.push(armVertex(x0 + (x1 - x0) * i / 8, y1, BONE, pose));
+    poly(pts);
+  };
+  if (id === 'base') {
+    ctx.beginPath(); ctx.arc(512, 190 + pose.headY, 95, 0, 7); ctx.fill(); ctx.stroke(); // head
+    poly([[430, 300], [594, 300], [580, 640], [444, 640]]);                              // torso
+    arm(600, 690, 330, 760);                                                              // right arm
+    poly([[400, 330], [340, 700], [410, 720], [450, 400]]);                               // left arm
+    const legL = gait ? gait.legs[0] : null, legR = gait ? gait.legs[1] : null;
+    poly([[455, 640], [505, 640], [legL ? legL.targetX + 25 : 495, legL ? legL.targetY : 1500], [legL ? legL.targetX - 25 : 445, legL ? legL.targetY : 1500]]);
+    poly([[520, 640], [570, 640], [legR ? legR.targetX + 25 : 580, legR ? legR.targetY : 1500], [legR ? legR.targetX - 25 : 530, legR ? legR.targetY : 1500]]);
+  } else if (id === 'tee') { poly([[420, 310], [604, 310], [590, 620], [434, 620]]); arm(600, 685, 330, 470); }
+  else if (id === 'shirt') { poly([[420, 310], [604, 310], [590, 620], [434, 620]]); arm(600, 690, 330, 740); }
+  else if (id === 'cardigan') { poly([[405, 300], [475, 300], [465, 700], [395, 700]]); poly([[549, 300], [619, 300], [629, 700], [559, 700]]); arm(600, 695, 330, 720); }
+  else if (id === 'skirt') { poly([[434, 610], [590, 610], [660, 980], [364, 980]]); }
+  else if (id === 'shorts') { poly([[434, 610], [590, 610], [585, 820], [520, 820], [512, 700], [504, 820], [439, 820]]); }
+  else if (id === 'gown') { poly([[430, 310], [594, 310], [575, 610], [700, 1460], [324, 1460], [449, 610]]); }
+}
+
+function render(now) {
+  const t = now / 1000, e = (now - actionStart) / 1000;
+  if ((action === 'wave' && e > 4.2) || (action === 'walk' && e > 4)) { action = 'idle'; syncActs(); }
+  const pose = idleWavePose(t, action === 'wave' ? e : null);
+  const gait = action === 'walk' ? gaitPose(e, [
+    { name: 'back', sole: [470, 1528], off: 0.5, dir: -1 },
+    { name: 'front', sole: [554, 1528], off: 0, dir: 1 },
+  ]) : null;
+  ctx.setTransform(stage.width / W, 0, 0, stage.width / W, 0, 0);
+  const bg = ctx.createRadialGradient(512, 420, 80, 512, 760, 900);
+  bg.addColorStop(0, '#fffdf9'); bg.addColorStop(1, '#e9dbc9');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(90,60,50,.18)';
+  ctx.beginPath(); ctx.ellipse(512 + pose.rootX, 1505, 215, 26, 0, 0, 7); ctx.fill();
+  ctx.save();
+  ctx.translate(512 + pose.rootX, 1490); ctx.rotate(pose.rootRot); ctx.translate(-512, -1490);
+  for (const id of wardrobe.activeIds()) shape(id, pose, gait);
+  ctx.restore();
+  requestAnimationFrame(render);
+}
+
+function syncActs() {
+  document.querySelectorAll('#acts button').forEach(b => b.classList.toggle('on', b.dataset.a === action));
+}
+function syncUI() {
+  const fit = wardrobe.fit;
+  document.querySelectorAll('[data-slot] button').forEach(b =>
+    b.classList.toggle('on', Object.values(fit).includes(b.dataset.id)));
+  document.getElementById('status').textContent =
+    Object.values(fit).filter(Boolean).map(id => ITEMS[id].name).join(' · ') || 'base only';
+}
+for (const [a, n] of [['idle', 'Idle'], ['wave', 'Wave'], ['walk', 'Walk']]) {
+  const b = document.createElement('button');
+  b.textContent = n; b.dataset.a = a;
+  b.onclick = () => { action = a; actionStart = performance.now(); syncActs(); };
+  document.getElementById('acts').append(b);
+}
+for (const [id, item] of Object.entries(ITEMS)) {
+  const b = document.createElement('button');
+  b.textContent = item.name; b.dataset.id = id;
+  b.onclick = () => { wardrobe.equip(id); syncUI(); }; // action clock untouched
+  document.querySelector(`[data-slot="${item.slot}"]`).append(b);
+}
+syncActs(); syncUI();
+requestAnimationFrame(render);
+</script></html>
